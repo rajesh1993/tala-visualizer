@@ -123,6 +123,8 @@ const App: React.FC = () => {
             currentAction={isPlaying ? currentAction : null} 
             isActive={isPlaying} 
             showLowerHand={showLowerHand}
+            currentBeatIndex={currentBeatIndex}
+            tempo={tempo}
           />
 
           <ContactShadows position={[0, -1.2, 0]} opacity={0.6} scale={8} blur={2} />
