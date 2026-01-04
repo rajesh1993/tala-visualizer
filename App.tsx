@@ -6,6 +6,52 @@ import { Hand } from './components/Hand';
 import { Controls } from './components/Controls';
 import { TALAS, INITIAL_BPM } from './constants';
 import { GoogleGenAI } from '@google/genai';
+import { SoundSettings, TalaAction } from './types';
+
+// Enhanced Audio Synthesis for Metronome
+class MetronomeAudio {
+  private ctx: AudioContext | null = null;
+
+  init() {
+    if (!this.ctx) {
+      this.ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+    }
+  }
+
+  play(action: TalaAction, settings: SoundSettings) {
+    if (!this.ctx) return;
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+
+    const config = settings[action];
+    const osc = this.ctx.createOscillator();
+    const envelope = this.ctx.createGain();
+
+    osc.type = config.waveType;
+    osc.frequency.setValueAtTime(config.frequency, this.ctx.currentTime);
+    
+    osc.frequency.exponentialRampToValueAtTime(config.frequency * 0.5, this.ctx.currentTime + 0.1);
+
+    envelope.gain.setValueAtTime(config.volume, this.ctx.currentTime);
+    envelope.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.1);
+
+    osc.connect(envelope);
+    envelope.connect(this.ctx.destination);
+
+    osc.start();
+    osc.stop(this.ctx.currentTime + 0.1);
+  }
+}
+
+const audio = new MetronomeAudio();
+
+const DEFAULT_SOUND_SETTINGS: SoundSettings = {
+  CLAP: { frequency: 880, waveType: 'square', volume: 0.3 },
+  PINKY: { frequency: 440, waveType: 'sine', volume: 0.2 },
+  RING: { frequency: 440, waveType: 'sine', volume: 0.2 },
+  MIDDLE: { frequency: 440, waveType: 'sine', volume: 0.2 },
+  INDEX: { frequency: 440, waveType: 'sine', volume: 0.2 },
+  WAVE: { frequency: 330, waveType: 'triangle', volume: 0.15 },
+};
 
 const App: React.FC = () => {
   const [isPlaying, setIsPlaying] = useState(false);
@@ -13,22 +59,22 @@ const App: React.FC = () => {
   const [selectedTalaId, setSelectedTalaId] = useState(TALAS[0].id);
   const [currentBeatIndex, setCurrentBeatIndex] = useState(0);
   const [aiInsight, setAiInsight] = useState<string | null>(null);
+  const [soundSettings, setSoundSettings] = useState<SoundSettings>(DEFAULT_SOUND_SETTINGS);
+  const [showLowerHand, setShowLowerHand] = useState(true);
 
-  // Using 'any' to avoid NodeJS namespace issues in browser environment for timer references
   const timerRef = useRef<any>(null);
   const selectedTala = TALAS.find(t => t.id === selectedTalaId) || TALAS[0];
 
-  // AI Insight Fetching using Gemini API
   const fetchInsight = useCallback(async () => {
     try {
       const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
       const response = await ai.models.generateContent({
         model: 'gemini-3-flash-preview',
-        contents: `Give me a very brief, one-sentence interesting fact or tip for playing Carnatic music in ${selectedTala.name}. Keep it strictly under 20 words.`,
+        contents: `Brief Carnatic tip/fact for ${selectedTala.name} (<20 words).`,
       });
       setAiInsight(response.text || null);
     } catch (err) {
-      console.error('Failed to fetch AI insight', err);
+      console.error('AI insight failed', err);
     }
   }, [selectedTala.name]);
 
@@ -36,13 +82,22 @@ const App: React.FC = () => {
     fetchInsight();
   }, [selectedTalaId, fetchInsight]);
 
-  // Rhythm Logic
   useEffect(() => {
     if (isPlaying) {
+      audio.init();
       const msPerBeat = 60000 / tempo;
+      
       timerRef.current = setInterval(() => {
-        setCurrentBeatIndex(prev => (prev + 1) % selectedTala.beats.length);
+        setCurrentBeatIndex(prev => {
+          const next = (prev + 1) % selectedTala.beats.length;
+          const nextBeat = selectedTala.beats[next];
+          audio.play(nextBeat.action, soundSettings);
+          return next;
+        });
       }, msPerBeat);
+
+      const firstBeat = selectedTala.beats[currentBeatIndex];
+      audio.play(firstBeat.action, soundSettings);
     } else {
       if (timerRef.current) clearInterval(timerRef.current);
       setCurrentBeatIndex(0);
@@ -51,71 +106,52 @@ const App: React.FC = () => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [isPlaying, tempo, selectedTala]);
+  }, [isPlaying, tempo, selectedTala, soundSettings]);
 
   const currentAction = selectedTala.beats[currentBeatIndex].action;
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden flex flex-col md:flex-row">
-      {/* 3D Visualizer Area */}
+    <div className="relative h-screen w-screen overflow-hidden flex flex-col md:flex-row bg-slate-950">
       <div className="flex-1 relative order-2 md:order-1 h-1/2 md:h-full">
-        <Canvas camera={{ position: [0, 1, 5], fov: 45 }}>
+        <Canvas camera={{ position: [0, 0.5, 4.5], fov: 40 }}>
           <color attach="background" args={['#020617']} />
-          <Environment preset="studio" />
-          <ambientLight intensity={0.5} />
-          <pointLight position={[10, 10, 10]} intensity={1.5} />
-          <spotLight position={[-10, 10, 10]} angle={0.15} penumbra={1} intensity={1} />
+          <Environment preset="night" />
+          <ambientLight intensity={0.4} />
+          <pointLight position={[5, 5, 5]} intensity={1} />
           
           <Hand 
             currentAction={isPlaying ? currentAction : null} 
             isActive={isPlaying} 
+            showLowerHand={showLowerHand}
           />
 
-          <ContactShadows 
-            position={[0, -1, 0]} 
-            opacity={0.4} 
-            scale={10} 
-            blur={2.5} 
-            far={4} 
-          />
+          <ContactShadows position={[0, -1.2, 0]} opacity={0.6} scale={8} blur={2} />
 
-          <OrbitControls 
-            enablePan={false} 
-            minDistance={3} 
-            maxDistance={8} 
-            makeDefault 
-          />
+          <OrbitControls enablePan={false} minDistance={2.5} maxDistance={6} />
 
-          {/* Visual Beat Indicator */}
           {isPlaying && (
             <Text
               position={[0, 2.5, 0]}
               fontSize={0.4}
-              color="white"
+              color={currentAction === 'CLAP' ? "#fbbf24" : "white"}
               anchorX="center"
               anchorY="middle"
+              font="https://fonts.gstatic.com/s/inter/v12/UcCO3FwrK3iLTeHuS_fvQtMwCp50KnMw2boKoduKmMEVuLyfAZ9hjp-Ek-_EeA.woff"
             >
               {selectedTala.beats[currentBeatIndex].label}
             </Text>
           )}
         </Canvas>
 
-        {/* AI Insight Badge */}
         {aiInsight && (
-          <div className="absolute bottom-6 left-6 right-6 md:right-auto md:w-96 bg-indigo-950/40 backdrop-blur-md border border-indigo-500/30 p-4 rounded-xl shadow-lg flex gap-3 items-center">
-            <div className="p-2 bg-indigo-500/20 rounded-full">
-              <svg className="w-5 h-5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-              </svg>
-            </div>
-            <p className="text-xs text-indigo-100 italic leading-tight">"{aiInsight}"</p>
+          <div className="absolute bottom-6 left-6 right-6 md:right-auto md:w-80 bg-slate-900/60 backdrop-blur-xl border border-white/5 p-4 rounded-2xl shadow-2xl flex gap-3 items-center">
+            <p className="text-[11px] text-slate-300 italic leading-snug">"{aiInsight}"</p>
           </div>
         )}
       </div>
 
-      {/* Control Panel Area */}
-      <div className="z-10 order-1 md:order-2 p-4 md:p-8 flex items-center justify-center pointer-events-none md:pointer-events-auto">
-        <div className="pointer-events-auto">
+      <div className="z-10 order-1 md:order-2 p-4 md:p-8 flex items-center justify-center pointer-events-none md:pointer-events-auto overflow-y-auto">
+        <div className="pointer-events-auto w-full max-w-sm">
           <Controls
             tempo={tempo}
             setTempo={setTempo}
@@ -124,13 +160,13 @@ const App: React.FC = () => {
             selectedTalaId={selectedTalaId}
             setSelectedTala={setSelectedTalaId}
             currentBeatIndex={currentBeatIndex}
+            soundSettings={soundSettings}
+            setSoundSettings={setSoundSettings}
+            showLowerHand={showLowerHand}
+            setShowLowerHand={setShowLowerHand}
           />
         </div>
       </div>
-      
-      {/* Background Gradient Accents */}
-      <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-orange-600/10 blur-[120px] rounded-full -mr-40 -mt-40 pointer-events-none" />
-      <div className="absolute bottom-0 left-0 w-[500px] h-[500px] bg-indigo-600/10 blur-[120px] rounded-full -ml-40 -mb-40 pointer-events-none" />
     </div>
   );
 };

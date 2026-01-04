@@ -13,6 +13,14 @@ export interface TalaDefinition {
   description: string;
 }
 
+export interface SoundConfig {
+  frequency: number;
+  waveType: OscillatorType;
+  volume: number;
+}
+
+export type SoundSettings = Record<TalaAction, SoundConfig>;
+
 export interface AppState {
   isPlaying: boolean;
   tempo: number;
