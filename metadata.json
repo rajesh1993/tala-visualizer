@@ -1,0 +1,5 @@
+{
+  "name": "Carnatic Tala 3D Visualizer",
+  "description": "A high-fidelity 3D hand visualizer for Carnatic music talas, allowing users to practice swaras with a virtual rhythm assistant. Features adjustable tempo, multiple tala types, and interactive finger highlighting.",
+  "requestFramePermissions": []
+}
